@@ -417,7 +417,6 @@ class ExportMs3dascii(Operator, ExportHelper):
             normal_lookup = {}
             mat_normal_lookup = {}
             mat_meshes = {}
-            vbones_lookup = {}
             mesh.calc_loop_triangles()
             if bpy.app.version < (4, 1, 0):
                 mesh.calc_normals_split()
@@ -452,7 +451,7 @@ class ExportMs3dascii(Operator, ExportHelper):
                     vcoords = mesh.vertices[loop.vertex_index].co
                     vtexmap = mesh.uv_layers.active.data[lidx].uv
                     # Determine the bone for this vertex
-                    """vweight = 0
+                    vweight = 0
                     vbone = -1
                     for bone in obj.vertex_groups:
                         try:
@@ -462,18 +461,8 @@ class ExportMs3dascii(Operator, ExportHelper):
                         if weight > vweight:
                             vweight = weight
                             if weight >= self.bone_threshold:
-                                vbone = bone.index"""
-                    for vertex in mesh.vertices:
-                        best_weight = 0
-                        best_bone = -1
-                        for assignment in vertex.groups:
-                            if assignment.weight > best_weight:
-                                if assignment.weight >= self.bone_threshold:
-                                    best_weight = assignment.weight
-                                    best_bone = assignment.group
-                        vbones_lookup[vertex.index] = best_bone
-
-                    vbone = vbones_lookup.get(loop.vertex_index, -1)
+                                vbone = bone.index
+                    
                     # tempVert = MS3DVertex(meshFlag, vcoords[1], vcoords[2], vcoords[0], vtexmap[0], vtexmap[1]*-1, vbone)
                     tempVert = MS3DVertex(meshFlag, vcoords[0], vcoords[2], -vcoords[1], vtexmap[0], 1-vtexmap[1], vbone)
 
