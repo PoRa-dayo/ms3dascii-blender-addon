@@ -11,7 +11,7 @@ import shlex
 bl_info = {
     "name": "Import MS3DASCII",
     "author": "PoRa and Mikex5",
-    "version": (0, 1, 0),
+    "version": (0, 1, 1),
     "blender": (3, 0, 0),
     "location": "File > Import > MS3DASCII",
     "description": "Import > MS3DASCII",
@@ -458,11 +458,18 @@ class ImportMs3dascii(Operator, ImportHelper):
         name="Normals",
         description="Choose how normals are calculated",
         items=(
-            ("IMPORT", "Import Original", "Import existing normals from the ASCII file"),
-            ("MILKSHAPE", "MilkShape 3D Auto Smooth", "Clear all custom normals and re-calculate normals similar to MilkShape 3D's Auto Smooth"),
-            ("BLENDER", "Blender Clear Custom Normals", "Clear all custom normals and let Blender re-calculate normals"),
+            ("CORNER", "Per Corner", "Calculate per-face-corner normals based on existing normals from the ASCII file."),
+            ("VERTEX", "Per Vertex", "Calculate per-vertex normals based on existing normals from the ASCII file."),
+            ("FACE", "Per Face", "Calculate per-face normals based on existing normals from the ASCII file."),
+            ("MILKSHAPE", "MilkShape 3D Auto Smooth", "Ignore existing custom normals and re-calculate custom normals similar to MilkShape 3D's Auto Smooth"),
         ),
-        default="IMPORT",
+        default="CORNER",
+    )
+
+    clear_custom_normals: BoolProperty(
+        name="Clear Custom Normals",
+        description="After importing custom normals, clear all custom normals and let Blender re-calculate normals.",
+        default=False,
     )
 
     def execute(self, context):
@@ -653,9 +660,9 @@ class MS3DASCIIImporter:
                             1.0 - vertex.V
                         )
 
-            # Custom corner normals
+            # Custom corner normals (Have to convert to corner in the end for Blender)
             corner_normals = []
-            
+
             if import_class.import_normals == "MILKSHAPE":
                 self.apply_smoothing_groups(mesh, ms3d_mesh)
                 
@@ -706,7 +713,7 @@ class MS3DASCIIImporter:
                         if normal is None or normal.length_squared < 1e-12:
                             normal = face_normal
                         corner_normals.append(normal.copy())
-            else:
+            elif import_class.import_normals == "CORNER":
                 for triangle in valid_triangles:
                     for normal_index in triangle.Norms:
                         if not 0 <= normal_index < len(ms3d_mesh.Normals):
@@ -730,6 +737,50 @@ class MS3DASCIIImporter:
                             normal_vector.normalize()
 
                         corner_normals.append(normal_vector)
+            elif import_class.import_normals == "VERTEX":
+                vertex_normals = {}
+                for triangle in valid_triangles:
+                    for ind, vertex_index in enumerate(triangle.Verts):
+                        normal_index = triangle.Norms[ind]
+                        if not 0 <= normal_index < len(ms3d_mesh.Normals):
+                            #Referenced a normal that doesn't exist, give a placeholder normal instead
+                            print(
+                                f"Invalid normal index {normal_index} "
+                                f"in mesh {ms3d_mesh.Name}"
+                            )
+                            vertex_normals.append(Vector((0.0, 0.0, 1.0)))
+                            continue
+                        normal = ms3d_mesh.Normals[normal_index]
+                        normal_vector = Vector((
+                            normal.X,
+                            -normal.Z,
+                            normal.Y
+                        ))
+                        if normal_vector.length_squared < 1e-12:
+                            print(f"Zero-length normal {normal_index}")
+                            normal_vector = Vector((0.0, 0.0, 1.0))
+                        else:
+                            normal_vector.normalize()
+
+                        vertex_normals.setdefault(vertex_index, []).append(normal_vector)
+
+                # One vertex can be shared by multiple triangles -> multiple normals
+                # We want only one normal per vertex, so for each vertex we get the average of the normals
+                averaged_normals = {}
+                for vertex_index, normals in vertex_normals.items():
+                    normal = sum(normals, Vector()).normalized()
+                    averaged_normals[vertex_index] = normal
+
+                for polygon in mesh.polygons:
+                    for vertex_index in polygon.vertices:
+                        corner_normals.append(
+                            averaged_normals.get(vertex_index, polygon.normal)
+                        )
+            elif import_class.import_normals == "FACE":
+                for polygon in mesh.polygons:
+                    normal = polygon.normal.copy()
+                    for _ in polygon.loop_indices:
+                        corner_normals.append(normal)
 
             obj = bpy.data.objects.new(ms3d_mesh.Name, mesh)
             bpy.context.collection.objects.link(obj)
@@ -753,7 +804,7 @@ class MS3DASCIIImporter:
             if 0 <= material_index < len(self.Materials):
                 obj.data.materials.append(self.Materials[material_index])
             
-            if import_class.import_normals == "BLENDER":
+            if import_class.clear_custom_normals:
                 if bpy.app.version >= (3, 2, 0):
                     with bpy.context.temp_override(
                         object=obj,
